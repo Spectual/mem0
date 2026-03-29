@@ -56,6 +56,25 @@ warnings.filterwarnings("ignore", category=DeprecationWarning, message=".*swigva
 logger = logging.getLogger(__name__)
 
 
+def _parse_facts_from_response(response: str) -> list:
+    try:
+        return json.loads(response, strict=False)["facts"]
+    except json.JSONDecodeError:
+        try:
+            facts = json.loads(extract_json(response), strict=False)["facts"]
+            warnings.warn("Level 2 fallback triggered", stacklevel=3)
+            return facts
+        except Exception:
+            if _JSON_REPAIR_AVAILABLE:
+                repaired = json_repair.loads(response)
+                warnings.warn("Level 3 fallback triggered", stacklevel=3)
+                if isinstance(repaired, dict) and "facts" in repaired:
+                    return repaired["facts"]
+                elif isinstance(repaired, list):
+                    return repaired
+            raise
+
+
 def _normalize_iso_timestamp_to_utc(timestamp: Optional[str]) -> Optional[str]:
     """Normalize timezone-aware ISO timestamps to UTC without rewriting naive values."""
     if not timestamp:
@@ -526,38 +545,7 @@ class Memory(MemoryBase):
             if not response.strip():
                 new_retrieved_facts = []
             else:
-                try:
-                    # Level 1: direct JSON parsing
-                    new_retrieved_facts = json.loads(response, strict=False)["facts"]
-                except json.JSONDecodeError:
-                    try:
-                        # Level 2: extract JSON substring from response
-                        extracted_json = extract_json(response)
-                        new_retrieved_facts = json.loads(extracted_json, strict=False)["facts"]
-                        warnings.warn(
-                            "JSON extraction fallback (level 2) triggered for fact retrieval. "
-                            "The LLM returned malformed JSON that required post-processing.",
-                            stacklevel=2,
-                        )
-                    except Exception:
-                        if _JSON_REPAIR_AVAILABLE:
-                            # Level 3: repair malformed JSON (handles Gemini and other models
-                            # that produce slightly invalid JSON)
-                            repaired = json_repair.loads(response)
-                            if isinstance(repaired, dict) and "facts" in repaired:
-                                new_retrieved_facts = repaired["facts"]
-                            elif isinstance(repaired, list):
-                                new_retrieved_facts = repaired
-                            else:
-                                new_retrieved_facts = []
-                            warnings.warn(
-                                "JSON repair fallback (level 3) triggered for fact retrieval. "
-                                "The LLM returned malformed JSON that required json_repair.",
-                                stacklevel=2,
-                            )
-                        else:
-                            raise
-                new_retrieved_facts = normalize_facts(new_retrieved_facts)
+                new_retrieved_facts = normalize_facts(_parse_facts_from_response(response))
         except Exception as e:
             logger.error(f"Error in new_retrieved_facts: {e}")
             new_retrieved_facts = []
@@ -1624,38 +1612,7 @@ class AsyncMemory(MemoryBase):
             if not response.strip():
                 new_retrieved_facts = []
             else:
-                try:
-                    # Level 1: direct JSON parsing
-                    new_retrieved_facts = json.loads(response, strict=False)["facts"]
-                except json.JSONDecodeError:
-                    try:
-                        # Level 2: extract JSON substring from response
-                        extracted_json = extract_json(response)
-                        new_retrieved_facts = json.loads(extracted_json, strict=False)["facts"]
-                        warnings.warn(
-                            "JSON extraction fallback (level 2) triggered for fact retrieval. "
-                            "The LLM returned malformed JSON that required post-processing.",
-                            stacklevel=2,
-                        )
-                    except Exception:
-                        if _JSON_REPAIR_AVAILABLE:
-                            # Level 3: repair malformed JSON (handles Gemini and other models
-                            # that produce slightly invalid JSON)
-                            repaired = json_repair.loads(response)
-                            if isinstance(repaired, dict) and "facts" in repaired:
-                                new_retrieved_facts = repaired["facts"]
-                            elif isinstance(repaired, list):
-                                new_retrieved_facts = repaired
-                            else:
-                                new_retrieved_facts = []
-                            warnings.warn(
-                                "JSON repair fallback (level 3) triggered for fact retrieval. "
-                                "The LLM returned malformed JSON that required json_repair.",
-                                stacklevel=2,
-                            )
-                        else:
-                            raise
-                new_retrieved_facts = normalize_facts(new_retrieved_facts)
+                new_retrieved_facts = normalize_facts(_parse_facts_from_response(response))
         except Exception as e:
             logger.error(f"Error in new_retrieved_facts: {e}")
             new_retrieved_facts = []
